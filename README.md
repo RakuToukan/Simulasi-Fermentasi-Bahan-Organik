@@ -34,7 +34,10 @@ Setiap jam simulasi, bahan mengalami reaksi biologis yang mengubah pH, tekstur, 
 │   ├── test_bahan_organik.py
 │   ├── test_mesin_inkubator.py
 │   └── test_exporter.py
-└── requirements.txt           # Kosong, tidak ada dependensi eksternal
+├── requirements.txt
+├── hasil/
+├── _pycache_/
+
 ```
 
 ## Kebutuhan
