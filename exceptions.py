@@ -4,6 +4,9 @@ class FermentasiError(Exception):
 class InputTidakValidError(FermentasiError, ValueError):
     pass
 
+class CuacaGagalError(FermentasiError):
+    pass
+
 class EksporGagalError(FermentasiError):
     def __init__(self, pesan: str, file_tersimpan: dict | None = None):
         super().__init__(pesan)
