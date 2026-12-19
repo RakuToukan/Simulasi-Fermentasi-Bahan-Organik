@@ -4,16 +4,19 @@ import threading
 import time
 import tkinter as tk
 from dataclasses import dataclass
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from config import Tape, Tempe
+from config import SUHU_INKUBATOR_MAKS, SUHU_INKUBATOR_MIN, Tape, Tempe
 from cuaca import ambil_suhu_dari_ip, ambil_suhu_kota
 from exceptions import CuacaGagalError, EksporGagalError, InputTidakValidError
 from exporter import simpan_semua
+from ilustrasi import gambar_ilustrasi
 from komponen_ui import Kartu, TombolBulat
 from models.kedelai import Kedelai
-from models.mesin_inkubator import SUHU_MAKS, SUHU_MIN, MesinInkubator
+from models.mesin_inkubator import MesinInkubator
 from models.singkong import Singkong
+from grafik import GrafikPH
+from perbandingan import Skenario, bandingkan
 
 # Palet: netral hangat + satu aksen hijau (warna tempe/daun pisang).
 # Warna status hanya dipakai untuk menandai status bahan.
@@ -60,6 +63,21 @@ BAHAN = {
     },
 }
 
+LABEL_STATUS = {
+    "MENTAH": "Mentah",
+    "FERMENTASI": "Fermentasi",
+    "MATANG": "Matang",
+    "BUSUK": "Busuk",
+}
+
+# Warna segmen garis waktu animasi per status
+WARNA_SEGMEN = {"MENTAH": "#B9B4A8", "FERMENTASI": "#E0A93A", "MATANG": AKSEN, "BUSUK": MERAH}
+INTERVAL_ANIM_MS = 300
+
+
+def hari_dari_jam(jam):
+    return jam // 24
+
 
 @dataclass
 class Field:
@@ -73,8 +91,8 @@ class AplikasiFermentasi(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Monitor Fermentasi")
-        self.geometry("1040x820")
-        self.minsize(900, 800)
+        self.geometry("1040x920")
+        self.minsize(900, 860)
         self.configure(bg=BG)
 
         self.mesin: MesinInkubator | None = None
@@ -85,6 +103,10 @@ class AplikasiFermentasi(tk.Tk):
         self.realtime_aktif = False
         self._id_tik: str | None = None
         self._batas_waktu = 0.0
+
+        # Hasil perbandingan terakhir. Dihapus saat Simulasi atau Realtime baru dijalankan.
+        self._banding = None
+        self._kunci_banding: str | None = None
 
         # Suhu dari API disimpan terpisah supaya angka di input manual tidak tertimpa.
         self.suhu_cuaca: float | None = None
@@ -100,6 +122,12 @@ class AplikasiFermentasi(tk.Tk):
         self.var_mode_suhu = tk.StringVar(value="manual")
         self.var_kota = tk.StringVar()
 
+        # Animasi proses: jalan otomatis dari awal sampai akhir saat Simulasi ditekan
+        self.frame_anim = 0          # posisi di riwayat (indeks jam)
+        self.tick_anim = 0           # penghitung frame untuk gerak ilustrasi
+        self._id_anim: str | None = None
+        self.anim_berjalan = False
+
         self._atur_gaya_tabel()
         self._bangun_header()
 
@@ -107,13 +135,15 @@ class AplikasiFermentasi(tk.Tk):
         isi.pack(fill="both", expand=True, padx=24, pady=(0, 24))
         isi.columnconfigure(1, weight=1)
         isi.rowconfigure(0, weight=1)
+        # Daftar area yang bisa digulir dengan roda mouse; dipakai satu handler saja
+        self._kanvas_gulir: list[tk.Canvas] = []
         self._bangun_form(isi)
         self._bangun_hasil(isi)
+        self.bind_all("<MouseWheel>", self._gulir_roda)
 
         self._pilih_bahan("singkong")
         self._pilih_mode_suhu("manual")
         self._perbarui_tombol_jalan()
-        self._gambar_grafik()
 
         self.var_kota.trace_add("write", lambda *_: self._kota_berubah())
         self.bind("<Return>", lambda _e: self.jalankan_simulasi())
@@ -206,9 +236,21 @@ class AplikasiFermentasi(tk.Tk):
         return baris, tombol
 
     def _bangun_form(self, induk):
-        kartu = self._kartu(induk, padx=20, pady=20)
+        # Form dibungkus area yang bisa digulir, supaya tombol dan teks di bawah tidak terpotong
+        kartu = self._kartu(induk)
         kartu.grid(row=0, column=0, sticky="ns", padx=(0, 16))
-        form = kartu.isi
+
+        kanvas_form = tk.Canvas(kartu.isi, bg=PANEL, highlightthickness=0, width=300)
+        gulir = ttk.Scrollbar(kartu.isi, orient="vertical", command=kanvas_form.yview)
+        kanvas_form.configure(yscrollcommand=gulir.set)
+        gulir.pack(side="right", fill="y")
+        kanvas_form.pack(side="left", fill="both", expand=True)
+
+        form = tk.Frame(kanvas_form, bg=PANEL, padx=20, pady=20)
+        jendela = kanvas_form.create_window((0, 0), window=form, anchor="nw")
+        form.bind("<Configure>", lambda _e: kanvas_form.configure(scrollregion=kanvas_form.bbox("all")))
+        kanvas_form.bind("<Configure>", lambda e: kanvas_form.itemconfigure(jendela, width=e.width))
+        self._kanvas_gulir.append(kanvas_form)
 
         self._judul(form, "Bahan")
         opsi_bahan = [(k, f"{b['label']}\n({b['hasil']})") for k, b in BAHAN.items()]
@@ -222,7 +264,7 @@ class AplikasiFermentasi(tk.Tk):
         self.field_jam = self._field(form, "Lama inkubasi", "jam", self.var_jam, "Bilangan bulat, lebih dari 0.")
         self.field_interval = self._field(
             form, "Tabel tiap", "jam", self.var_interval,
-            "Tampilkan baris tiap N jam. Isi 1 untuk semua jam.",
+            "Tampilkan baris tiap N jam. Isi 1 untuk semua jam. Animasi juga melompat sesuai nilai ini.",
         )
 
         # Simulasi menghitung semua jam sekaligus; Realtime maju satu jam tiap satu jam nyata.
@@ -237,8 +279,22 @@ class AplikasiFermentasi(tk.Tk):
         )
         self.tombol_realtime.grid(row=0, column=1, sticky="nsew")
 
+        self.tombol_banding = self._tombol_lembut(form, "Bandingkan dengan suhu lain", self.bandingkan)
+        self.tombol_banding.pack(fill="x", pady=(0, 8))
+
         self.tombol_simpan = self._tombol_lembut(form, "Simpan hasil (CSV, JSON, TXT)", self.simpan)
         self.tombol_simpan.pack(fill="x")
+
+    def _gulir_roda(self, e):
+        # Gulir area yang sedang ditunjuk mouse saja, bukan semua area sekaligus
+        ditunjuk = self.winfo_containing(e.x_root, e.y_root)
+        if ditunjuk is None:
+            return
+        for kanvas in self._kanvas_gulir:
+            induk = str(kanvas)
+            if str(ditunjuk) == induk or str(ditunjuk).startswith(induk + "."):
+                kanvas.yview_scroll(int(-e.delta / 120), "units")
+                return
 
     def _bangun_field_suhu(self, induk):
         self._judul(induk, "Suhu lingkungan")
@@ -275,24 +331,44 @@ class AplikasiFermentasi(tk.Tk):
 
         # Kedua kotak berbagi satu label pesan di bawah slot.
         pesan = self._label_pesan(induk)
-        self.field_suhu = Field(kotak_suhu, entry_suhu, pesan, f"Rentang {SUHU_MIN:g}–{SUHU_MAKS:g} °C.")
+        self.field_suhu = Field(
+            kotak_suhu, entry_suhu, pesan,
+            f"Rentang {SUHU_INKUBATOR_MIN:g}–{SUHU_INKUBATOR_MAKS:g} °C.",
+        )
         self.field_kota = Field(
             kotak_kota, entry_kota, pesan,
             "Ketik nama kota lalu tekan Ambil suhu, atau pakai lokasi perangkat. Butuh internet.",
         )
 
     def _bangun_hasil(self, induk):
-        kanan = tk.Frame(induk, bg=BG)
-        kanan.grid(row=0, column=1, sticky="nsew")
-        kanan.columnconfigure(0, weight=1)
-        kanan.rowconfigure(2, weight=1)
+        # Panel kanan dibungkus area yang bisa digulir, supaya semua kartu tetap bisa dilihat
+        luar = tk.Frame(induk, bg=BG)
+        luar.grid(row=0, column=1, sticky="nsew")
+        luar.columnconfigure(0, weight=1)
+        luar.rowconfigure(0, weight=1)
 
+        kanvas_kanan = tk.Canvas(luar, bg=BG, highlightthickness=0)
+        gulir_kanan = ttk.Scrollbar(luar, orient="vertical", command=kanvas_kanan.yview)
+        kanvas_kanan.configure(yscrollcommand=gulir_kanan.set)
+        kanvas_kanan.grid(row=0, column=0, sticky="nsew")
+        gulir_kanan.grid(row=0, column=1, sticky="ns")
+
+        kanan = tk.Frame(kanvas_kanan, bg=BG)
+        jendela_kanan = kanvas_kanan.create_window((0, 0), window=kanan, anchor="nw")
+        kanan.bind("<Configure>", lambda _e: kanvas_kanan.configure(scrollregion=kanvas_kanan.bbox("all")))
+        kanvas_kanan.bind("<Configure>", lambda e: kanvas_kanan.itemconfigure(jendela_kanan, width=e.width))
+        self._kanvas_gulir.append(kanvas_kanan)
+        kanan.columnconfigure(0, weight=1)
+
+        # Baris 0: ringkasan status, pH, dan jam
         ringkas = self._kartu(kanan, padx=6, pady=6)
         ringkas.grid(row=0, column=0, sticky="ew")
         self.nilai = {}
+        self.sel_biasa = []
         for i, (kunci, judul) in enumerate([("status", "Status"), ("ph", "pH"), ("jam", "Jam")]):
             sel = tk.Frame(ringkas.isi, bg=PANEL)
             sel.grid(row=0, column=i, sticky="w", padx=14, pady=(8, 8))
+            self.sel_biasa.append(sel)
             tk.Label(sel, text=judul, bg=PANEL, fg=TEKS_LEMAH, font=(FONT, 9)).pack(anchor="w")
             self.nilai[kunci] = tk.Label(sel, text="–", bg=PANEL, fg=TEKS, font=(FONT, 16, "bold"))
             self.nilai[kunci].pack(anchor="w")
@@ -304,21 +380,80 @@ class AplikasiFermentasi(tk.Tk):
         )
         self.label_mode.grid(row=2, column=0, columnspan=4, sticky="ew", padx=14, pady=(6, 4))
 
-        grafik = self._kartu(kanan, padx=10, pady=10)
-        grafik.grid(row=1, column=0, sticky="ew", pady=16)
-        self.judul_grafik = tk.Label(grafik.isi, text="pH per jam", bg=PANEL, fg=TEKS, font=(FONT, 10, "bold"))
-        self.judul_grafik.pack(anchor="w", padx=6)
-        self.kanvas = tk.Canvas(grafik.isi, bg=PANEL, height=190, highlightthickness=0)
-        self.kanvas.pack(fill="x", pady=(4, 0))
-        self.kanvas.bind("<Configure>", lambda _e: self._gambar_grafik())
+        # Mode perbandingan: ringkasan dua suhu berdampingan, kiri dan kanan, di tempat ringkasan biasa
+        self.ringkas_banding = tk.Frame(ringkas.isi, bg=PANEL)
+        self.ringkas_banding.grid(row=0, column=0, columnspan=4, sticky="ew", padx=14, pady=(8, 8))
+        self.ringkas_banding.columnconfigure((0, 1), weight=1, uniform="banding")
+        self.nilai_banding = {}
+        for kolom, huruf in enumerate(("a", "b")):
+            blok = tk.Frame(self.ringkas_banding, bg=PANEL)
+            blok.grid(row=0, column=kolom, sticky="nw", padx=(0, 24) if kolom == 0 else (0, 0))
+            nama = tk.Label(blok, text="–", bg=PANEL, fg=TEKS, font=(FONT, 11, "bold"))
+            nama.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
+            isi = {"nama": nama}
+            for j, (kunci, judul) in enumerate([("status", "Status"), ("ph", "pH"), ("matang", "Matang")]):
+                tk.Label(blok, text=judul, bg=PANEL, fg=TEKS_LEMAH, font=(FONT, 9)).grid(
+                    row=1, column=j, sticky="w", padx=(0, 18))
+                isi[kunci] = tk.Label(blok, text="–", bg=PANEL, fg=TEKS, font=(FONT, 12, "bold"))
+                isi[kunci].grid(row=2, column=j, sticky="w", padx=(0, 18))
+            self.nilai_banding[huruf] = isi
+        self.ringkas_banding.grid_remove()
 
+        # Baris 1: grafik pH per jam (satu seri, atau dua seri saat perbandingan)
+        grafik_kartu = self._kartu(kanan, padx=10, pady=10)
+        grafik_kartu.grid(row=1, column=0, sticky="ew", pady=(16, 0))
+        self.judul_grafik = tk.Label(grafik_kartu.isi, text="Grafik pH per jam", bg=PANEL, fg=TEKS,
+                                     font=(FONT, 10, "bold"))
+        self.judul_grafik.pack(anchor="w", padx=6)
+        self.grafik_biasa = tk.Frame(grafik_kartu.isi, bg=PANEL)
+        self.grafik_biasa.pack(fill="x", pady=(8, 0))
+        self.grafik = GrafikPH(self.grafik_biasa, lebar=520, tinggi=200, bg=PANEL)
+        self.grafik.pack(fill="x")
+
+        # Mode perbandingan: dua grafik terpisah, satu per suhu, supaya garisnya tidak saling menutupi
+        self.grafik_banding = tk.Frame(grafik_kartu.isi, bg=PANEL)
+        self.grafik_banding.columnconfigure((0, 1), weight=1)
+        self.grafik_a = GrafikPH(self.grafik_banding, lebar=260, tinggi=200, bg=PANEL)
+        self.grafik_a.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.grafik_b = GrafikPH(self.grafik_banding, lebar=260, tinggi=200, bg=PANEL)
+        self.grafik_b.grid(row=0, column=1, sticky="ew", padx=(8, 0))
+
+        # Baris 2: animasi proses
+        anim = self._kartu(kanan, padx=10, pady=10)
+        anim.grid(row=2, column=0, sticky="ew", pady=(16, 0))
+        self.judul_anim = tk.Label(anim.isi, text="Animasi proses", bg=PANEL, fg=TEKS,
+                                   font=(FONT, 10, "bold"))
+        self.judul_anim.pack(anchor="w", padx=6)
+
+        # Dua tampilan animasi: biasa (satu bahan) dan perbandingan (dua jalur berdampingan)
+        self.anim_biasa = tk.Frame(anim.isi, bg=PANEL)
+        self.anim_biasa.pack(fill="x")
+
+        self.kanvas_ilustrasi = tk.Canvas(self.anim_biasa, bg=PANEL, height=190, highlightthickness=0)
+        self.kanvas_ilustrasi.pack(fill="x", pady=(8, 6))
+        self.kanvas_ilustrasi.bind("<Configure>", lambda _e: self._gambar_animasi())
+
+        self.kanvas_anim = tk.Canvas(self.anim_biasa, bg=PANEL, height=30, highlightthickness=0)
+        self.kanvas_anim.pack(fill="x", pady=(0, 4))
+        self.kanvas_anim.bind("<Configure>", lambda _e: self._gambar_animasi())
+        self.label_anim = tk.Label(self.anim_biasa, text="", bg=PANEL, fg=TEKS_LEMAH,
+                                   font=(FONT, 9), anchor="w")
+        self.label_anim.pack(fill="x", padx=6)
+
+        self.anim_banding = tk.Frame(anim.isi, bg=PANEL)
+        self.jalur_a = self._bangun_jalur(self.anim_banding, 0)
+        self.jalur_b = self._bangun_jalur(self.anim_banding, 1)
+
+        # Baris 2: riwayat per jam dalam bentuk tabel
         tabel = self._kartu(kanan, padx=10, pady=10)
-        tabel.grid(row=2, column=0, sticky="nsew")
-        tk.Label(tabel.isi, text="Riwayat per jam", bg=PANEL, fg=TEKS, font=(FONT, 10, "bold")).pack(anchor="w", padx=6, pady=(0, 6))
+        tabel.grid(row=3, column=0, sticky="nsew", pady=(16, 0))
+        self.judul_tabel = tk.Label(tabel.isi, text="Riwayat per jam", bg=PANEL, fg=TEKS, font=(FONT, 10, "bold"))
+        self.judul_tabel.pack(anchor="w", padx=6, pady=(0, 6))
         wadah = tk.Frame(tabel.isi, bg=PANEL)
         wadah.pack(fill="both", expand=True)
+        self.wadah_biasa = wadah
 
-        kolom = [("jam", "JAM", 70), ("status", "STATUS", 140), ("ph", "pH", 90)]
+        kolom = [("jam", "JAM", 60), ("hari", "HARI", 60), ("status", "STATUS", 130), ("ph", "pH", 80)]
         self.tabel = ttk.Treeview(wadah, columns=[k for k, _, _ in kolom], show="headings", height=6)
         for kunci, judul, lebar in kolom:
             self.tabel.heading(kunci, text=judul, anchor="w")
@@ -329,6 +464,35 @@ class AplikasiFermentasi(tk.Tk):
         self.tabel.configure(yscrollcommand=gulir.set)
         self.tabel.pack(side="left", fill="both", expand=True)
         gulir.pack(side="right", fill="y")
+
+        # Mode perbandingan: dua tabel berdampingan, kiri untuk A dan kanan untuk B
+        self.wadah_banding = tk.Frame(tabel.isi, bg=PANEL)
+        self.wadah_banding.columnconfigure((0, 1), weight=1, uniform="tabel")
+        self.wadah_banding.rowconfigure(1, weight=1)
+        self.cap_tabel_a = tk.Label(self.wadah_banding, bg=PANEL, fg=TEKS, font=(FONT, 10, "bold"))
+        self.cap_tabel_a.grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 4))
+        self.cap_tabel_b = tk.Label(self.wadah_banding, bg=PANEL, fg=TEKS, font=(FONT, 10, "bold"))
+        self.cap_tabel_b.grid(row=0, column=1, sticky="w", padx=(8, 0), pady=(0, 4))
+
+        kolom_b = [("jam", "JAM", 50), ("hari", "HARI", 60), ("status", "STATUS", 110), ("ph", "pH", 60)]
+        gulir_b = ttk.Scrollbar(self.wadah_banding, orient="vertical",
+                                command=lambda *a: (self.tabel_a.yview(*a), self.tabel_b.yview(*a)))
+        self.tabel_a = ttk.Treeview(self.wadah_banding, columns=[k for k, _, _ in kolom_b],
+                                    show="headings", height=6)
+        self.tabel_b = ttk.Treeview(self.wadah_banding, columns=[k for k, _, _ in kolom_b],
+                                    show="headings", height=6)
+        for t in (self.tabel_a, self.tabel_b):
+            for kunci, judul, lebar in kolom_b:
+                t.heading(kunci, text=judul, anchor="w")
+                t.column(kunci, width=lebar, anchor="w")
+            for status, warna in WARNA_STATUS.items():
+                t.tag_configure(status, foreground=warna)
+        # Kedua tabel selalu di posisi gulir yang sama, apa pun yang menggerakkannya
+        self.tabel_a.configure(yscrollcommand=lambda f, l: self._sinkron_tabel(self.tabel_a, self.tabel_b, gulir_b, f, l))
+        self.tabel_b.configure(yscrollcommand=lambda f, l: self._sinkron_tabel(self.tabel_b, self.tabel_a, gulir_b, f, l))
+        self.tabel_a.grid(row=1, column=0, sticky="nsew", padx=(0, 8))
+        self.tabel_b.grid(row=1, column=1, sticky="nsew", padx=(8, 0))
+        gulir_b.grid(row=1, column=2, sticky="ns")
 
     # Pilihan di form
 
@@ -343,6 +507,23 @@ class AplikasiFermentasi(tk.Tk):
         self.var_bahan.set(kunci)
         self._warnai_pilihan(self.tombol_bahan, kunci, AKSEN, "#FFFFFF", AKSEN_HOVER)
         self.label_wadah.configure(text=BAHAN[kunci]["wadah"])
+        self._reset_tampilan_bahan()
+
+    def _reset_tampilan_bahan(self):
+        # Pindah bahan langsung menampilkan kondisi awal bahan yang dipilih, tanpa menunggu simulasi.
+        self._hentikan_animasi()
+        self.mesin = None
+        self._banding = None
+        self._atur_mode_anim()
+        self.grafik.set_data({})
+        self.realtime_aktif = False
+        self._perbarui_tombol_jalan()
+        self.tabel.delete(*self.tabel.get_children())
+        for kunci in self.nilai:
+            self.nilai[kunci].configure(text="–", fg=TEKS)
+        self.label_mode.configure(text="Belum dijalankan.", fg=TEKS_LEMAH)
+        self.tombol_simpan.atur(aktif=False)
+        self._gambar_animasi()
 
     def _pilih_mode_suhu(self, mode):
         self.var_mode_suhu.set(mode)
@@ -449,16 +630,17 @@ class AplikasiFermentasi(tk.Tk):
     def _baca_suhu(self):
         if self.var_mode_suhu.get() == "manual":
             return self._baca_angka(
-                self.field_suhu, float, lambda s: SUHU_MIN <= s <= SUHU_MAKS,
-                f"Isi angka {SUHU_MIN:g}–{SUHU_MAKS:g}.",
+                self.field_suhu, float, lambda s: SUHU_INKUBATOR_MIN <= s <= SUHU_INKUBATOR_MAKS,
+                f"Isi angka {SUHU_INKUBATOR_MIN:g}–{SUHU_INKUBATOR_MAKS:g}.",
             )
         if self.suhu_cuaca is None:
             self._tandai(self.field_kota, "Ambil suhu dari kota dulu, atau pilih Isi manual.")
             return None
-        if not SUHU_MIN <= self.suhu_cuaca <= SUHU_MAKS:
+        if not SUHU_INKUBATOR_MIN <= self.suhu_cuaca <= SUHU_INKUBATOR_MAKS:
             self._tandai(
                 self.field_kota,
-                f"Suhu {self.suhu_cuaca:g} °C di luar rentang inkubator {SUHU_MIN:g}–{SUHU_MAKS:g} °C.",
+                f"Suhu {self.suhu_cuaca:g} °C di luar rentang inkubator "
+                f"{SUHU_INKUBATOR_MIN:g}–{SUHU_INKUBATOR_MAKS:g} °C.",
             )
             return None
         return self.suhu_cuaca
@@ -484,9 +666,14 @@ class AplikasiFermentasi(tk.Tk):
             return False
 
         self.kunci_bahan = kunci
+        self._banding = None
+        self._atur_mode_anim()
         self.suhu_dipakai = suhu
         self.jam_target = jam
         self.interval_tabel = interval
+        self._hentikan_animasi()
+        self.frame_anim = 0
+        self.tick_anim = 0
         return True
 
     def _majukan(self, jam):
@@ -494,7 +681,7 @@ class AplikasiFermentasi(tk.Tk):
         with contextlib.redirect_stdout(io.StringIO()):
             self.mesin.jalankan_simulasi(jam=jam, interval_cetak=1)
 
-    # Mode simulasi: semua jam dihitung sekaligus
+    # Mode simulasi: semua jam dihitung sekaligus, lalu animasi berjalan dari awal sampai akhir
 
     def jalankan_simulasi(self):
         if self.realtime_aktif or not self._siapkan_mesin():
@@ -505,6 +692,7 @@ class AplikasiFermentasi(tk.Tk):
             text=f"Mode simulasi: {self.jam_target} jam dihitung langsung, hasil di atas adalah kondisi akhir.",
             fg=TEKS_LEMAH,
         )
+        self._mulai_anim_dari_awal()
 
     # Mode realtime: maju satu jam setiap DETIK_PER_JAM detik
 
@@ -588,65 +776,336 @@ class AplikasiFermentasi(tk.Tk):
             # Baris ditampilkan tiap N jam, plus baris terakhir supaya kondisi akhir selalu terlihat
             if r["jam"] % self.interval_tabel != 0 and r is not riwayat[-1]:
                 continue
-            nilai = (r["jam"], r["status"], f"{r['ph']:.2f}")
+            nilai = (r["jam"], f"hari {hari_dari_jam(r['jam'])}", r["status"], f"{r['ph']:.2f}")
             self.tabel.insert("", "end", values=nilai, tags=(r["status"],))
         baris = self.tabel.get_children()
         if self.realtime_aktif and baris:
             self.tabel.see(baris[-1])
 
+        self._perbarui_grafik()
+
         nama = BAHAN[self.kunci_bahan]["label"]
-        self.judul_grafik.configure(text=f"pH per jam · {nama} · {self.suhu_dipakai:g} °C")
-        self._gambar_grafik()
+        self.judul_anim.configure(text=f"Animasi proses · {nama} · {self.suhu_dipakai:g} °C")
 
-    def _gambar_grafik(self):
-        c = self.kanvas
+        # Realtime: animasi selalu menyusul jam terbaru
+        if self.realtime_aktif:
+            self.frame_anim = len(self._urutan_anim()) - 1
+            self._pastikan_anim_jalan()
+        self._gambar_animasi()
+
+    # Grafik pH dan perbandingan
+
+    def _perbarui_grafik(self):
+        if self._banding is not None:
+            return  # grafik perbandingan tetap tampil sampai Simulasi atau Realtime dijalankan lagi
+        nama = f"{BAHAN[self.kunci_bahan]['label']} {self.suhu_dipakai:g} °C"
+        self.grafik.set_data({nama: self.mesin.riwayat})
+
+    def bandingkan(self):
+        if self.realtime_aktif:
+            messagebox.showinfo("Realtime berjalan", "Hentikan realtime dulu sebelum membandingkan.", parent=self)
+            return
+
+        # Berat, suhu, dan jam memakai pembacaan form yang sama seperti Simulasi.
+        berat = self._baca_angka(self.field_berat, float, lambda b: b > 0, "Isi angka lebih dari 0, misalnya 0.3.")
+        suhu_a = self._baca_suhu()
+        jam = self._baca_angka(self.field_jam, int, lambda j: j > 0, "Isi bilangan bulat lebih dari 0.")
+        interval = self._baca_angka(
+            self.field_interval, int, lambda n: n > 0, "Isi bilangan bulat lebih dari 0.",
+        )
+        if berat is None or suhu_a is None or jam is None or interval is None:
+            return
+        self.interval_tabel = interval
+
+        # Suhu pembanding memakai rentang yang sama dengan form: SUHU_INKUBATOR_MIN sampai MAKS.
+        suhu_b = simpledialog.askfloat(
+            "Suhu pembanding",
+            f"Suhu pembanding ({SUHU_INKUBATOR_MIN:g}–{SUHU_INKUBATOR_MAKS:g} °C):",
+            parent=self, minvalue=SUHU_INKUBATOR_MIN, maxvalue=SUHU_INKUBATOR_MAKS,
+        )
+        if suhu_b is None:
+            return
+
+        # Wadah kedap udara ikut pilihan bahan, sama seperti di Simulasi. Aturan itu tidak diubah.
+        self._kunci_banding = self.var_bahan.get()
+        info = BAHAN[self._kunci_banding]
+        try:
+            hasil = bandingkan(
+                Skenario(f"{info['label']} {suhu_a:g} °C", info["kelas"], berat, suhu_a, info["kedap_udara"]),
+                Skenario(f"{info['label']} {suhu_b:g} °C", info["kelas"], berat, suhu_b, info["kedap_udara"]),
+                jam=jam,
+            )
+        except InputTidakValidError as e:
+            messagebox.showerror("Input tidak valid", str(e), parent=self)
+            return
+
+        self._banding = hasil
+        self._atur_mode_anim()
+        self.jalur_a["judul"].configure(text=hasil["a"]["nama"])
+        self.jalur_b["judul"].configure(text=hasil["b"]["nama"])
+        self.judul_anim.configure(text=f"Animasi perbandingan · {info['label']}")
+        self.judul_tabel.configure(
+            text=f"Riwayat perbandingan · A: {hasil['a']['nama']} · B: {hasil['b']['nama']}")
+        self._isi_tabel_banding()
+        self.tombol_simpan.atur(aktif=True)
+        self._mulai_anim_dari_awal()
+        self.grafik_a.set_data({hasil["a"]["nama"]: hasil["a"]["riwayat"]})
+        self.grafik_b.set_data({hasil["b"]["nama"]: hasil["b"]["riwayat"]})
+        self.judul_grafik.configure(text=f"Grafik pH per jam · perbandingan {info['label']}")
+        for huruf in ("a", "b"):
+            r, w = hasil[huruf], self.nilai_banding[huruf]
+            w["nama"].configure(text=r["nama"])
+            w["status"].configure(text=r["status_akhir"], fg=WARNA_STATUS.get(r["status_akhir"], TEKS))
+            w["ph"].configure(text=f"{r['ph_akhir']:.2f}")
+            w["matang"].configure(text=f"jam {r['jam_matang']}" if r["jam_matang"] is not None else "belum")
+
+        selisih = hasil["selisih_jam_matang"]
+        teks = ("Mode perbandingan: kedua suhu dihitung langsung." if selisih is None
+                else f"Selisih waktu matang: {selisih} jam.")
+        self.label_mode.configure(text=teks, fg=TEKS_LEMAH)
+
+    # Animasi proses: ilustrasi bahan dan garis waktu per jam
+
+    def _atur_mode_anim(self):
+        # Mengatur tampilan grafik dan animasi sekaligus, sesuai ada tidaknya perbandingan
+        if self._banding is not None:
+            for sel in self.sel_biasa:
+                sel.grid_remove()
+            self.ringkas_banding.grid()
+            self.grafik_biasa.pack_forget()
+            self.grafik_banding.pack(fill="x", pady=(8, 0))
+            self.anim_biasa.pack_forget()
+            self.anim_banding.pack(fill="x")
+            self.wadah_biasa.pack_forget()
+            self.wadah_banding.pack(fill="both", expand=True)
+        else:
+            self.ringkas_banding.grid_remove()
+            for sel in self.sel_biasa:
+                sel.grid()
+            self.grafik_banding.pack_forget()
+            self.grafik_biasa.pack(fill="x", pady=(8, 0))
+            self.anim_banding.pack_forget()
+            self.anim_biasa.pack(fill="x")
+            self.wadah_banding.pack_forget()
+            self.wadah_biasa.pack(fill="both", expand=True)
+            self.judul_tabel.configure(text="Riwayat per jam")
+
+    def _bangun_jalur(self, induk, kolom):
+        kotak = tk.Frame(induk, bg=PANEL)
+        kotak.grid(row=0, column=kolom, sticky="nsew", padx=(0, 8) if kolom == 0 else (8, 0))
+        induk.columnconfigure(kolom, weight=1)
+        judul = tk.Label(kotak, text="", bg=PANEL, fg=TEKS, font=(FONT, 9, "bold"))
+        judul.pack(anchor="w", padx=6)
+        ilus = tk.Canvas(kotak, bg=PANEL, height=150, highlightthickness=0)
+        ilus.pack(fill="x", pady=(6, 4))
+        garis = tk.Canvas(kotak, bg=PANEL, height=24, highlightthickness=0)
+        garis.pack(fill="x", pady=(0, 2))
+        label = tk.Label(kotak, text="", bg=PANEL, fg=TEKS_LEMAH, font=(FONT, 8), anchor="w", justify="left")
+        label.pack(fill="x", padx=6)
+        ilus.bind("<Configure>", lambda _e: self._gambar_animasi())
+        garis.bind("<Configure>", lambda _e: self._gambar_animasi())
+        return {"judul": judul, "ilus": ilus, "garis": garis, "label": label}
+
+    def _urutan_dari(self, riwayat, kunci):
+        ph_awal = Tape.PH_AWAL if kunci == "singkong" else Tempe.PH_AWAL
+        return [{"jam": 0, "status": "MENTAH", "ph": ph_awal}] + riwayat
+
+    def _gambar_jalur(self, jalur, kunci, kedap, urutan, frame):
+        ilus, c, lbl = jalur["ilus"], jalur["garis"], jalur["label"]
         c.delete("all")
-        lebar, tinggi = c.winfo_width(), int(c["height"])
-        if lebar < 50:
+        w, h = c.winfo_width(), int(c["height"])
+        s = urutan[frame]
+        total = max(urutan[-1]["jam"], 1)
+
+        gambar_ilustrasi(ilus, ilus.winfo_width(), int(ilus["height"]),
+                         kunci, s["status"], s["jam"], self.tick_anim, kedap)
+        if w < 60:
             return
 
-        riwayat = self.mesin.riwayat if self.mesin else []
-        if not riwayat:
-            if self.realtime_aktif:
-                teks = "Menunggu update jam pertama. Titik grafik muncul satu per jam."
-            else:
-                teks = "Belum ada hasil. Isi form di kiri, lalu pilih Simulasi atau Realtime."
-            c.create_text(lebar / 2, tinggi / 2, fill=TEKS_LEMAH, font=(FONT, 10), text=teks)
-            return
+        kiri, kanan_x, y = 12, w - 12, h // 2
 
-        jam = [r["jam"] for r in riwayat]
-        ph = [r["ph"] for r in riwayat]
+        def X(jam):
+            return kiri + jam / total * (kanan_x - kiri)
+
+        for i in range(len(urutan) - 1):
+            a, b = urutan[i], urutan[i + 1]
+            warna = WARNA_SEGMEN[b["status"]] if i + 1 <= frame else "#E9E6DF"
+            c.create_rectangle(X(a["jam"]), y - 6, X(b["jam"]), y + 6, fill=warna, outline="")
+        x = X(s["jam"])
+        c.create_polygon(x - 5, y - 11, x + 5, y - 11, x, y - 6, fill=TEKS, outline="")
+
+        lbl.configure(text=(f"Jam {s['jam']} (hari ke-{hari_dari_jam(s['jam'])}) dari {total} jam · "
+                            f"{LABEL_STATUS.get(s['status'], s['status'])} · pH {s['ph']:.2f}"))
+
+    def _gambar_banding(self):
+        kunci = self._kunci_banding
+        kedap = BAHAN[kunci]["kedap_udara"]
+        urutan_a = self._urutan_dari(self._banding["a"]["riwayat"], kunci)
+        urutan_b = self._urutan_dari(self._banding["b"]["riwayat"], kunci)
+        # Kedua jalur memakai langkah waktu yang sama supaya bisa dibandingkan jam per jam
+        self.frame_anim = min(self.frame_anim, len(urutan_a) - 1, len(urutan_b) - 1)
+        self._gambar_jalur(self.jalur_a, kunci, kedap, urutan_a, self.frame_anim)
+        self._gambar_jalur(self.jalur_b, kunci, kedap, urutan_b, self.frame_anim)
+
+    def _urutan_anim(self):
+        if self._banding is not None:
+            return self._urutan_dari(self._banding["a"]["riwayat"], self._kunci_banding)
+        if not self.mesin or not self.mesin.riwayat:
+            return []
         ph_awal = Tape.PH_AWAL if self.kunci_bahan == "singkong" else Tempe.PH_AWAL
+        return [{"jam": 0, "status": "MENTAH", "ph": ph_awal}] + self.mesin.riwayat
 
-        kiri, kanan, atas, bawah = 44, lebar - 16, 12, tinggi - 28
-        y_min = min(ph + [ph_awal]) - 0.2
-        y_maks = max(ph + [7.0]) + 0.2
-        # Sumbu jam selalu sampai target, jadi di mode realtime garis tumbuh dari kiri ke kanan.
-        x_maks = max(self.jam_target, jam[-1], 1)
+    def _gambar_animasi(self):
+        if self._banding is not None:
+            self._gambar_banding()
+            return
+        kunci = self.var_bahan.get()
+        info = BAHAN[kunci]
+        ilus = self.kanvas_ilustrasi
+        c = self.kanvas_anim
+        c.delete("all")
+        w, h = c.winfo_width(), int(c["height"])
 
-        def sx(x):
-            return kiri + x / x_maks * (kanan - kiri)
+        urutan = self._urutan_anim()
+        if not urutan:
+            # Belum disimulasikan: tampilkan kondisi awal bahan yang sedang dipilih
+            gambar_ilustrasi(ilus, ilus.winfo_width(), int(ilus["height"]),
+                             kunci, "MENTAH", 0, self.tick_anim, info["kedap_udara"])
+            if w >= 60:
+                c.create_rectangle(12, h // 2 - 6, w - 12, h // 2 + 6, fill="#E9E6DF", outline="")
+            self.label_anim.configure(text=f"{info['label']} belum disimulasikan. Tekan Simulasi untuk mulai.")
+            return
 
-        def sy(y):
-            return bawah - (y - y_min) / (y_maks - y_min) * (bawah - atas)
+        self.frame_anim = min(self.frame_anim, len(urutan) - 1)
+        s = urutan[self.frame_anim]
+        total = max(urutan[-1]["jam"], 1)
 
-        for i in range(5):
-            nilai_y = y_min + (y_maks - y_min) * i / 4
-            c.create_line(kiri, sy(nilai_y), kanan, sy(nilai_y), fill="#EEEBE4")
-            c.create_text(kiri - 8, sy(nilai_y), text=f"{nilai_y:.1f}", anchor="e", fill=TEKS_LEMAH, font=(FONT, 8))
-            nilai_x = round(x_maks * i / 4)
-            c.create_text(sx(nilai_x), bawah + 14, text=f"{nilai_x} j", fill=TEKS_LEMAH, font=(FONT, 8))
+        gambar_ilustrasi(
+            ilus, ilus.winfo_width(), int(ilus["height"]),
+            self.kunci_bahan, s["status"], s["jam"], self.tick_anim,
+            BAHAN[self.kunci_bahan]["kedap_udara"],
+        )
 
-        titik = [(sx(0), sy(ph_awal))] + [(sx(j), sy(p)) for j, p in zip(jam, ph)]
-        c.create_line(*[v for t in titik for v in t], fill=AKSEN, width=2)
-        # Titik per jam hanya saat masih jarang, supaya tiap update realtime terlihat.
-        if len(titik) <= 60:
-            for x, y in titik[1:]:
-                c.create_oval(x - 3, y - 3, x + 3, y + 3, fill=AKSEN, outline=PANEL)
+        if w < 60:
+            return
+
+        kiri, kanan_x, y = 12, w - 12, h // 2
+
+        def X(jam):
+            return kiri + jam / total * (kanan_x - kiri)
+
+        for i in range(len(urutan) - 1):
+            a, b = urutan[i], urutan[i + 1]
+            warna = WARNA_SEGMEN[b["status"]] if i + 1 <= self.frame_anim else "#E9E6DF"
+            c.create_rectangle(X(a["jam"]), y - 6, X(b["jam"]), y + 6, fill=warna, outline="")
+
+        x = X(s["jam"])
+        c.create_polygon(x - 5, y - 11, x + 5, y - 11, x, y - 6, fill=TEKS, outline="")
+
+        self.label_anim.configure(
+            text=(f"Jam {s['jam']} (hari ke-{hari_dari_jam(s['jam'])}) dari {total} jam · "
+                  f"{LABEL_STATUS.get(s['status'], s['status'])} · pH {s['ph']:.2f}")
+        )
+
+    def _mulai_anim_dari_awal(self):
+        # Dipanggil otomatis saat Simulasi ditekan: animasi jalan dari jam 0 sampai jam terakhir
+        self._hentikan_animasi()
+        self.frame_anim = 0
+        self.tick_anim = 0
+        self.anim_berjalan = True
+        self._loop_anim()
+
+    def _pastikan_anim_jalan(self):
+        if not self.anim_berjalan:
+            self.anim_berjalan = True
+            self._loop_anim()
+
+    def _loop_anim(self):
+        self._id_anim = None
+        if not self.anim_berjalan:
+            return
+        urutan = self._urutan_anim()
+        if not urutan:
+            self.anim_berjalan = False
+            return
+        last = len(urutan) - 1
+        self.tick_anim += 1
+        if self.realtime_aktif:
+            self.frame_anim = last
+        elif self.frame_anim < last:
+            # Lompat sesuai "Tabel tiap (jam)", supaya label riwayat dan animasi sejalan
+            self.frame_anim = min(self.frame_anim + max(1, self.interval_tabel), last)
+
+        self._gambar_animasi()
+
+        selesai = (not self.realtime_aktif) and self.frame_anim >= last
+        if selesai:
+            # Sudah sampai akhir: berhenti di kondisi akhir
+            self.anim_berjalan = False
+            return
+        self._id_anim = self.after(INTERVAL_ANIM_MS, self._loop_anim)
+
+    def _hentikan_animasi(self):
+        if self._id_anim is not None:
+            self.after_cancel(self._id_anim)
+            self._id_anim = None
+        self.anim_berjalan = False
 
     # Simpan dan tutup
 
+    def _sinkron_tabel(self, sumber, tujuan, gulir, first, last):
+        gulir.set(first, last)
+        if tujuan.yview()[0] != float(first):
+            tujuan.yview_moveto(float(first))
+
+    def _isi_tabel_banding(self):
+        self.cap_tabel_a.configure(text=self._banding["a"]["nama"])
+        self.cap_tabel_b.configure(text=self._banding["b"]["nama"])
+        self.tabel_a.delete(*self.tabel_a.get_children())
+        self.tabel_b.delete(*self.tabel_b.get_children())
+        a = self._banding["a"]["mesin"].riwayat
+        b = self._banding["b"]["mesin"].riwayat
+        n = min(len(a), len(b))
+        for i in range(n):
+            ra, rb = a[i], b[i]
+            # Sama seperti tabel biasa: baris tiap N jam, plus baris terakhir
+            if ra["jam"] % self.interval_tabel != 0 and i != n - 1:
+                continue
+            hari = f"hari {hari_dari_jam(ra['jam'])}"
+            self.tabel_a.insert("", "end", values=(ra["jam"], hari, ra["status"], f"{ra['ph']:.2f}"),
+                                tags=(ra["status"],))
+            self.tabel_b.insert("", "end", values=(rb["jam"], hari, rb["status"], f"{rb['ph']:.2f}"),
+                                tags=(rb["status"],))
+
+    def _simpan_banding(self):
+        folder = filedialog.askdirectory(parent=self, title="Pilih folder untuk menyimpan hasil perbandingan")
+        if not folder:
+            return
+        hasil_nama = BAHAN[self._kunci_banding]["hasil"].lower()
+        tersimpan, gagal = [], []
+        for huruf in ("a", "b"):
+            mesin = self._banding[huruf]["mesin"]
+            # Contoh nama file: banding_tape_30c.csv dan banding_tape_35c.csv
+            nama_dasar = f"banding_{hasil_nama}_{mesin.suhu_lingkungan:g}c".replace(".", "_")
+            try:
+                file = simpan_semua(mesin, folder=folder, nama_dasar=nama_dasar)
+                tersimpan.extend(file.values())
+            except EksporGagalError as e:
+                gagal.append(str(e))
+                tersimpan.extend(e.file_tersimpan.values())
+        if gagal:
+            messagebox.showerror(
+                "Sebagian gagal disimpan",
+                "\n".join(gagal) + "\n\nFile yang berhasil:\n" + ("\n".join(tersimpan) or "Tidak ada."),
+                parent=self,
+            )
+        else:
+            messagebox.showinfo("Hasil tersimpan", "\n".join(tersimpan), parent=self)
+
     def simpan(self):
+        if self._banding is not None:
+            self._simpan_banding()
+            return
         if not self.mesin:
             return
         folder = filedialog.askdirectory(parent=self, title="Pilih folder untuk menyimpan hasil")
@@ -667,6 +1126,7 @@ class AplikasiFermentasi(tk.Tk):
             parent=self,
         ):
             return
+        self._hentikan_animasi()
         self.destroy()
 
 

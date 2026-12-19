@@ -7,7 +7,7 @@ from datetime import datetime
 from exceptions import EksporGagalError
 from models.mesin_inkubator import MesinInkubator
 
-KOLOM = ["bahan", "jam", "status", "ph", "tekstur", "suhu_lingkungan", "kedap_udara"]
+KOLOM = ["bahan", "jam", "status", "ph", "suhu_lingkungan", "kedap_udara"]
 
 @contextmanager
 def _buka_untuk_tulis(path: str, newline: str | None = None):
@@ -28,7 +28,6 @@ def _ringkasan(mesin: MesinInkubator) -> dict:
         "total_jam": bahan.waktu_jam,
         "status_akhir": mesin.status_akhir(),
         "ph_akhir": round(bahan.get_ph(), 2),
-        "tekstur_akhir": round(bahan.get_tekstur(), 1),
         "suhu_lingkungan": mesin.suhu_lingkungan,
         "kedap_udara": mesin.kedap_udara,
     }
@@ -64,7 +63,6 @@ def simpan_txt(mesin: MesinInkubator, path: str) -> str:
         f.write(f"Total jam      : {r['total_jam']}\n")
         f.write(f"Status akhir   : {r['status_akhir']}\n")
         f.write(f"pH akhir       : {r['ph_akhir']}\n")
-        f.write(f"Tekstur akhir  : {r['tekstur_akhir']}\n")
         f.write("-" * 50 + "\n")
         f.write("Riwayat:\n")
         for line in mesin.log:

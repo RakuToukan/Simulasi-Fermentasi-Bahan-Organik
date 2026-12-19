@@ -1,11 +1,10 @@
 from config import Tempe
 from models.bahan_organik import BahanOrganik
 
-
 class Kedelai(BahanOrganik):
     def __init__(self, berat_awal: float):
         super().__init__(berat_awal)
-        self._ph = Tempe.PH_AWAL                                         
+        self._ph = Tempe.PH_AWAL
 
     def reaksi_biologis(self, suhu: float, kedap_udara: bool) -> None:
         if self._status == "BUSUK":
@@ -15,11 +14,18 @@ class Kedelai(BahanOrganik):
             self._status = "BUSUK"
             return
 
-        self._ph += Tempe.LAJU_PH_PER_JAM                                
-
-        if self._waktu_jam >= Tempe.BUSUK_SETELAH_JAM:                   
+        if suhu > Tempe.SUHU_MAKS:
             self._status = "BUSUK"
-        elif self._waktu_jam >= Tempe.MATANG_JAM:                        
+            return
+
+        if suhu < Tempe.SUHU_MIN:
+            return
+
+        self._ph += Tempe.LAJU_PH_PER_JAM
+
+        if self._waktu_jam >= Tempe.BUSUK_SETELAH_JAM:
+            self._status = "BUSUK"
+        elif self._waktu_jam >= Tempe.MATANG_JAM:
             self._status = "MATANG"
         else:
             self._status = "FERMENTASI"

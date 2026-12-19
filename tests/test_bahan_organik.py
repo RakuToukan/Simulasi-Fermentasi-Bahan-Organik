@@ -19,7 +19,6 @@ class TestBahanOrganik(unittest.TestCase):
         self.assertEqual(self.bahan.waktu_jam, 0)
         self.assertEqual(self.bahan.status, "MENTAH")
         self.assertEqual(self.bahan.get_ph(), 7.0)
-        self.assertEqual(self.bahan.get_tekstur(), 100.0)
 
     def test_tambah_jam(self):
         self.bahan.tambah_jam_simulasi(30.0, True)

@@ -1,9 +1,8 @@
 from exceptions import InputTidakValidError
 from models.bahan_organik import BahanOrganik
 from validasi import pastikan_angka, pastikan_bulat_positif
+from config import SUHU_INKUBATOR_MIN, SUHU_INKUBATOR_MAKS
 
-SUHU_MIN = 0.0
-SUHU_MAKS = 60.0
 
 class MesinInkubator:
     def __init__(self, suhu_lingkungan: float, kedap_udara: bool, bahan: BahanOrganik):
@@ -12,9 +11,9 @@ class MesinInkubator:
         if not isinstance(kedap_udara, bool):
             raise InputTidakValidError(f"kedap_udara harus True/False, bukan {kedap_udara!r}")
         pastikan_angka("suhu_lingkungan", suhu_lingkungan)
-        if not SUHU_MIN <= suhu_lingkungan <= SUHU_MAKS:
+        if not SUHU_INKUBATOR_MIN <= suhu_lingkungan <= SUHU_INKUBATOR_MAKS:
             raise InputTidakValidError(
-                f"suhu_lingkungan harus {SUHU_MIN}-{SUHU_MAKS}, didapat {suhu_lingkungan}"
+                f"suhu_lingkungan harus {SUHU_INKUBATOR_MIN}-{SUHU_INKUBATOR_MAKS}, didapat {suhu_lingkungan}"
             )
         self.suhu_lingkungan: float = suhu_lingkungan
         self.kedap_udara: bool = kedap_udara
