@@ -1,5 +1,56 @@
 # Simulasi Fermentasi Bahan Organik
 
+## Eksperimen Usaha & HPP
+
+Jalankan `python gui.py` lalu pilih **Usaha & HPP**. Masukkan biaya satu batch
+dalam rupiah bulat tanpa titik, jumlah produk layak jual dan harga per pcs.
+HPP dihitung dari total biaya dibagi jumlah produk. Tampilan membulatkan
+ke rupiah terdekat. Omzet dan laba mengasumsikan semua produk terjual.
+Setiap klik **Simpan batch** membuat catatan baru di `usaha.sqlite3` di folder
+aplikasi. Data simulasi tidak otomatis menjadi catatan usaha.
+
+### Menyambungkan n8n (opsional)
+
+1. Buat Google Spreadsheet khusus eksperimen dengan tab bernama `Batch`.
+   Tempel baris berikut di A1 sebagai judul kolom (pemisah tab).
+
+   ```text
+   id	waktu	produk	bahan	tambahan	utilitas	kemasan	tenaga	jumlah	harga	biaya	hpp	omzet	laba
+   ```
+
+2. Impor [workflow Ragee](workflows/ragee.json) ke n8n. Pada node **Catat**
+   dan **Baca**, pilih kredensial Google Sheets dan ganti `GANTI_ID_SHEET`
+   dengan ID spreadsheet. Pastikan **Catat** menggunakan Append or Update
+   dengan kolom pencocokan `id`. Pertahankan waktu sebagai teks ISO 8601.
+3. Pada **Info batch** dan **Laporan**, pilih kredensial bot Telegram
+   dan ganti `GANTI_CHAT_ID` dengan ID chat uji yang sudah memulai bot.
+4. Pada **Batch**, buat kredensial Header Auth dengan nama `X-Ragee-Token`
+   dan nilai rahasia acak. Simpan dan aktifkan/publikasikan workflow.
+5. Tutup Ragee. Dari PowerShell di folder proyek, jalankan perintah berikut
+   menggunakan Production URL dari node **Batch**. Gunakan HTTPS untuk
+   server jarak jauh. URL HTTP hanya berlaku di localhost.
+
+   ```powershell
+   $env:RAGEE_WEBHOOK = 'http://localhost:5678/webhook/ragee-batch'
+   $env:RAGEE_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host 'Token n8n' -AsSecureString)).Password
+   python gui.py
+   ```
+
+**Semua batch lokal yang masih antre akan dikirim saat integrasi diaktifkan**,
+termasuk data uji lama. Sinkronisasi berjalan saat aplikasi dibuka, saat
+menyimpan, setiap dua menit selama aplikasi aktif atau lewat **Sinkronkan**.
+Untuk kembali ke mode lokal, buka terminal baru tanpa kedua variabel tersebut.
+
+Coba simpan satu batch. Periksa baris Sheets, status Terkirim dan pesan Telegram.
+Status Terkirim menandakan n8n mengonfirmasi ID setelah langkah Sheets.
+Jika Telegram gagal, periksa Executions di n8n. Pengiriman ulang dengan ID
+sama memperbarui baris, tetapi pesan Telegram bisa berulang.
+
+Rekap pukul 20.00 WIB mencakup batch sejak pukul 20.00 kemarin hingga
+sebelum pukul 20.00 hari ini menurut waktu pencatatan. Batch yang terlambat
+disinkronkan tidak mengubah pesan yang sudah terkirim. n8n harus aktif
+saat jadwal berjalan. Jika tab kosong, node Baca bisa tidak menghasilkan pesan.
+
 Simulasi berbasis OOP (Python) untuk proses fermentasi dua bahan organik di dalam mesin inkubator:
 
 - **Singkong → Tape** (fermentasi anaerob, butuh wadah kedap udara)

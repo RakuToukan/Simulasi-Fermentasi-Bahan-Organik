@@ -1,0 +1,378 @@
+{
+  "name": "Ragee UMKM",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jakarta"
+  },
+  "nodes": [
+    {
+      "name": "Batch",
+      "id": "520ea8a2-38be-4be8-8861-998724ee5450",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ragee-batch",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "520ea8a2-38be-4be8-8861-998724ee5450"
+    },
+    {
+      "name": "Catat",
+      "id": "520ea8a2-38be-4be8-8861-998724ee5451",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "GANTI_ID_SHEET"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Batch"
+        },
+        "options": {},
+        "operation": "appendOrUpdate",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "id"
+          ],
+          "value": {
+            "id": "={{ $json.body.id }}",
+            "waktu": "={{ $json.body.waktu }}",
+            "produk": "={{ $json.body.produk }}",
+            "bahan": "={{ $json.body.bahan }}",
+            "tambahan": "={{ $json.body.tambahan }}",
+            "utilitas": "={{ $json.body.utilitas }}",
+            "kemasan": "={{ $json.body.kemasan }}",
+            "tenaga": "={{ $json.body.tenaga }}",
+            "jumlah": "={{ $json.body.jumlah }}",
+            "harga": "={{ $json.body.harga }}",
+            "biaya": "={{ $json.body.biaya }}",
+            "hpp": "={{ $json.body.hpp }}",
+            "omzet": "={{ $json.body.omzet }}",
+            "laba": "={{ $json.body.laba }}"
+          },
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "waktu",
+              "displayName": "waktu",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "produk",
+              "displayName": "produk",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "bahan",
+              "displayName": "bahan",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "tambahan",
+              "displayName": "tambahan",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "utilitas",
+              "displayName": "utilitas",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "kemasan",
+              "displayName": "kemasan",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "tenaga",
+              "displayName": "tenaga",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "jumlah",
+              "displayName": "jumlah",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "harga",
+              "displayName": "harga",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "biaya",
+              "displayName": "biaya",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "hpp",
+              "displayName": "hpp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "omzet",
+              "displayName": "omzet",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "laba",
+              "displayName": "laba",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "position": [
+        250,
+        0
+      ]
+    },
+    {
+      "name": "Konfirmasi",
+      "id": "520ea8a2-38be-4be8-8861-998724ee5452",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({id: $('Batch').first().json.body.id}) }}",
+        "options": {}
+      },
+      "position": [
+        500,
+        0
+      ]
+    },
+    {
+      "name": "Info batch",
+      "id": "520ea8a2-38be-4be8-8861-998724ee5453",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "parameters": {
+        "chatId": "GANTI_CHAT_ID",
+        "additionalFields": {
+          "appendAttribution": false
+        },
+        "text": "=Ragee • {{ $('Batch').first().json.body.produk }} • {{ $('Batch').first().json.body.jumlah }} pcs\nBiaya Rp {{ $('Batch').first().json.body.biaya }}\nHPP Rp {{ $('Batch').first().json.body.hpp }}/pcs\nEstimasi laba Rp {{ $('Batch').first().json.body.laba }}"
+      },
+      "position": [
+        750,
+        0
+      ]
+    },
+    {
+      "name": "Jam 20 WIB",
+      "id": "520ea8a2-38be-4be8-8861-998724ee5454",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 20
+            }
+          ]
+        }
+      },
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "name": "Baca",
+      "id": "520ea8a2-38be-4be8-8861-998724ee5455",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "GANTI_ID_SHEET"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Batch"
+        },
+        "options": {},
+        "operation": "read"
+      },
+      "position": [
+        250,
+        300
+      ]
+    },
+    {
+      "name": "Rekap",
+      "id": "520ea8a2-38be-4be8-8861-998724ee5456",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const akhir = $now.setZone('Asia/Jakarta').startOf('day').plus({hours:20});\nconst awal = akhir.minus({days:1});\nconst rows = $input.all().map(x=>x.json).filter(r=>{\n  const t = Date.parse(r.waktu);\n  return t >= awal.toMillis() && t < akhir.toMillis();\n});\nconst rp = k => 'Rp ' + rows.reduce((a,r)=>a+Number(r[k]),0).toLocaleString('id-ID');\nreturn [{json:{text:`Ragee • ${awal.toISODate()} 20.00 hingga ${akhir.toISODate()} 20.00 WIB\n${rows.length} batch tercatat\nBiaya ${rp('biaya')}\nEstimasi omzet ${rp('omzet')}\nEstimasi laba ${rp('laba')}\nAsumsi seluruh produk terjual.`}}];"
+      },
+      "position": [
+        500,
+        300
+      ]
+    },
+    {
+      "name": "Laporan",
+      "id": "520ea8a2-38be-4be8-8861-998724ee5457",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "parameters": {
+        "chatId": "GANTI_CHAT_ID",
+        "additionalFields": {
+          "appendAttribution": false
+        },
+        "text": "={{ $json.text }}"
+      },
+      "position": [
+        750,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Batch": {
+      "main": [
+        [
+          {
+            "node": "Catat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Catat": {
+      "main": [
+        [
+          {
+            "node": "Konfirmasi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Konfirmasi": {
+      "main": [
+        [
+          {
+            "node": "Info batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Jam 20 WIB": {
+      "main": [
+        [
+          {
+            "node": "Baca",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Baca": {
+      "main": [
+        [
+          {
+            "node": "Rekap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rekap": {
+      "main": [
+        [
+          {
+            "node": "Laporan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

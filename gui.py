@@ -17,6 +17,8 @@ from models.mesin_inkubator import MesinInkubator
 from models.singkong import Singkong
 from grafik import GrafikPH
 from perbandingan import Skenario, bandingkan
+from usaha_ui import PanelUsaha
+from usaha import BukuUsaha
 
 # Palet: netral hangat + satu aksen hijau (warna tempe/daun pisang).
 # Warna status hanya dipakai untuk menandai status bahan.
@@ -129,6 +131,8 @@ class AplikasiFermentasi(tk.Tk):
         self.anim_berjalan = False
 
         self._atur_gaya_tabel()
+        self.buku = BukuUsaha()
+        self._sinkron_usaha()
         self._bangun_header()
 
         isi = tk.Frame(self, bg=BG)
@@ -165,9 +169,15 @@ class AplikasiFermentasi(tk.Tk):
         gaya.map("Treeview", background=[("selected", AKSEN_LEMBUT)], foreground=[("selected", TEKS)])
         gaya.configure("Vertical.TScrollbar", background=BG, troughcolor=PANEL, borderwidth=0, arrowsize=12)
 
+    def _sinkron_usaha(self):
+        if self.buku.url:
+            self.buku.mulai_sinkron()
+            self.after(120000, self._sinkron_usaha)
+
     def _bangun_header(self):
         header = tk.Frame(self, bg=BG)
         header.pack(fill="x", padx=24, pady=(20, 16))
+        self._tombol_lembut(header, "Usaha & HPP", lambda: PanelUsaha.buka(self)).pack(side="right")
         tk.Label(header, text="Simulasi Fermentasi", bg=BG, fg=TEKS, font=(FONT, 18, "bold")).pack(anchor="w")
         tk.Label(
             header,
