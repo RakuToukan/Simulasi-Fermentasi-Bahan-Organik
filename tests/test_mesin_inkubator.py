@@ -8,6 +8,7 @@ class TestMesinInkubator(unittest.TestCase):
     def test_status_awal_mentah(self):
         mesin = MesinInkubator(suhu_lingkungan=30.0, kedap_udara=True, bahan=Singkong(berat_awal=1.0))
         self.assertEqual(mesin.status_akhir(), "MENTAH")
+        
 
     def test_singkong_tanpa_kedap_udara_busuk(self):
         mesin = MesinInkubator(suhu_lingkungan=31.0, kedap_udara=False, bahan=Singkong(berat_awal=1.0))
@@ -18,6 +19,11 @@ class TestMesinInkubator(unittest.TestCase):
         mesin = MesinInkubator(suhu_lingkungan=30.0, kedap_udara=False, bahan=Kedelai(berat_awal=1.0))
         mesin.jalankan_simulasi(jam=1, interval_cetak=12)
         self.assertEqual(mesin.status_akhir(), "FERMENTASI")
+
+    def test_singkong_kedap_udara_matang(self):
+        mesin = MesinInkubator(suhu_lingkungan=31.0, kedap_udara=True, bahan=Singkong(berat_awal=1.0))
+        mesin.jalankan_simulasi(jam=115, interval_cetak=115)
+        self.assertEqual(mesin.status_akhir(), "MATANG")
 
 
 if __name__ == "__main__":
