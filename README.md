@@ -5,7 +5,7 @@ Simulasi berbasis OOP (Python) untuk proses fermentasi dua bahan organik di dala
 - **Singkong → Tape** (fermentasi anaerob, butuh wadah kedap udara)
 - **Kedelai → Tempe** (fermentasi aerob, butuh udara)
 
-Setiap jam simulasi, bahan mengalami reaksi biologis yang mengubah pH, tekstur, dan statusnya.
+Setiap jam simulasi, bahan mengalami reaksi biologis yang mengubah pH dan statusnya. Parameter simulasi mengacu pada paper (lihat komentar di `config.py`).
 
 ---
 
@@ -13,174 +13,207 @@ Setiap jam simulasi, bahan mengalami reaksi biologis yang mengubah pH, tekstur, 
 
 ```
 .
-├── config.py                  # Konstanta simulasi (laju, batas pH, batas tekstur)
-├── main.py                    # Titik masuk program (demo tape & tempe)
+├── config.py                  # Konstanta simulasi (laju, batas suhu, waktu matang/busuk)
+├── main.py                    # Skenario demo tape & tempe, lalu ekspor hasil
+├── gui.py                     # Antarmuka grafis (Tkinter)
+├── komponen_ui.py             # Komponen UI kustom (kartu, tombol bulat)
+├── ilustrasi.py               # Gambar ilustrasi bahan pada GUI
+├── cuaca.py                   # Ambil suhu dari nama kota atau lokasi IP
+├── exporter.py                # Ekspor hasil ke CSV, JSON, dan TXT
+├── validasi.py                # Validasi tipe dan nilai input
+├── exceptions.py              # Exception khusus proyek
 ├── models/
-│   ├── __init__.py
 │   ├── bahan_organik.py       # Class abstract BahanOrganik
 │   ├── singkong.py            # Turunan: fermentasi tape
 │   ├── kedelai.py             # Turunan: fermentasi tempe
 │   └── mesin_inkubator.py     # Mesin yang menjalankan simulasi
-└── tests/
-    ├── test_bahan_organik.py
-    └── test_mesin_inkubator.py
+├── tests/
+│   ├── test_bahan_organik.py
+│   └── test_mesin_inkubator.py
+└── hasil/                     # Output ekspor (dibuat oleh main.py)
 ```
 
 ---
 
 ## Cara Menjalankan
 
-Kebutuhan: **Python 3.10+**, tanpa library tambahan.
+Kebutuhan: **Python 3.10+**. Simulasi inti dan test tidak memerlukan library tambahan. GUI memakai Tkinter, dan fitur cuaca memerlukan koneksi internet.
 
-Semua perintah dijalankan dari **folder root proyek** (folder yang berisi `main.py`).
+Semua perintah dijalankan dari **folder root proyek**.
 
-### Menjalankan simulasi
+### Simulasi lewat terminal
 
 ```bash
 python main.py
 ```
 
-Contoh output:
+Program menjalankan dua skenario (tape dan tempe), mencetak laporan per interval, lalu menyimpan hasilnya ke folder `hasil/`.
 
-```
---- Memulai Inkubasi Singkong selama 48 Jam ---
-Jam 12 | Status: FERMENTASI | pH: 6.40 | Tekstur: 88.0
-Jam 24 | Status: FERMENTASI | pH: 5.80 | Tekstur: 76.0
-Jam 36 | Status: MATANG     | pH: 5.20 | Tekstur: 64.0
-Jam 48 | Status: MATANG     | pH: 4.60 | Tekstur: 52.0
-MATANG
+### Antarmuka grafis
 
-==================================================
-
---- Memulai Inkubasi Kedelai selama 48 Jam ---
-Jam 12 | Status: FERMENTASI | pH: 7.60 | Tekstur: 88.0
-Jam 24 | Status: FERMENTASI | pH: 8.20 | Tekstur: 76.0
-Jam 36 | Status: FERMENTASI | pH: 8.80 | Tekstur: 64.0
-Jam 48 | Status: MATANG     | pH: 9.40 | Tekstur: 52.0
-MATANG
+```bash
+python gui.py
 ```
 
-### Menjalankan unit test
+### Unit test
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-Hasil yang diharapkan: **9 tes, semua `ok`**.
+---
+
+## Konfigurasi (`config.py`)
+
+### Tape (singkong)
+
+| Konstanta | Nilai | Fungsi |
+|---|---|---|
+| `GLUKOSA_AWAL_PER_KG` | 178.0 | Glukosa awal per kg singkong |
+| `LAJU_GLUKOSA_PER_KG_JAM` | 1.63 | Glukosa yang dikonsumsi per kg per jam |
+| `YIELD_ETANOL` | 0.27 | Rasio glukosa terpakai yang menjadi etanol |
+| `PH_AWAL` | 5.0 | pH awal |
+| `LAJU_PH_PER_JAM` | 0.02 | Penurunan pH per jam |
+| `BUSUK_SETELAH_JAM` | 120 | Jam ketika tape pasti menjadi busuk |
+| `SUHU_MIN` / `SUHU_MAKS` | 20.0 / 45.4 | Rentang suhu fermentasi |
+
+### Tempe (kedelai)
+
+| Konstanta | Nilai | Fungsi |
+|---|---|---|
+| `MATANG_JAM` | 32 | Jam ketika tempe menjadi matang |
+| `BUSUK_SETELAH_JAM` | 100 | Jam ketika tempe pasti menjadi busuk |
+| `PH_AWAL` | 6.3 | pH awal |
+| `LAJU_PH_PER_JAM` | 0.01 | Kenaikan pH per jam |
+| `SUHU_MIN` / `SUHU_MAKS` | 12.0 / 42.0 | Rentang suhu fermentasi |
+
+### Batas input mesin
+
+| Konstanta | Nilai | Fungsi |
+|---|---|---|
+| `SUHU_INKUBATOR_MIN` | 0.0 | Batas bawah suhu lingkungan yang diterima mesin |
+| `SUHU_INKUBATOR_MAKS` | 100.0 | Batas atas suhu lingkungan yang diterima mesin |
 
 ---
 
-## Desain Class (UML)
+## Aturan Perubahan Status
 
-| Class                       | Peran                | Atribut penting                                                                     | Method penting                                                                         |
-| --------------------------- | -------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `BahanOrganik` _(abstract)_ | Induk semua bahan    | `berat_awal`, `waktu_jam`, `status`, `ph`, `tekstur`                                | `tambah_jam_simulasi()`, `reaksi_biologis()` _(abstract)_, `get_ph()`, `get_tekstur()` |
-| `Singkong`                  | Fermentasi tape      | `__kadar_etanol`, `__glukosa`                                                       | `reaksi_biologis()`, `get_kadar_etanol()`                                              |
-| `Kedelai`                   | Fermentasi tempe     | `__kadar_miselium`, `__suhu_internal`                                               | `reaksi_biologis()`, `get_suhu_internal()`                                             |
-| `MesinInkubator`            | Menjalankan simulasi | `suhu_lingkungan`, `kedap_udara`, `__bahan`, `__log`                                | `jalankan_simulasi()`, `cetak_laporan()`, `status_akhir()`                             |
-| `Config` _(utility)_        | Konstanta            | `LAJU_GLUKOSA`, `LAJU_PH`, `PH_MINIMUM_AMAN`, `TEKSTUR_MINIMUM`, `TEKSTUR_MAKSIMUM` | –                                                                                      |
+Status yang valid: `MENTAH`, `FERMENTASI`, `MATANG`, `BUSUK`. Status awal selalu `MENTAH` dan hanya terlihat sebelum simulasi berjalan.
+
+### Singkong (tape)
+
+Setiap jam, aturan dicek berurutan:
+
+1. Jika **tidak kedap udara** → `BUSUK` seketika.
+2. Jika suhu **di atas `SUHU_MAKS`** → `BUSUK` seketika.
+3. Jika suhu **di bawah `SUHU_MIN`** → tidak ada reaksi, status tidak berubah.
+4. Glukosa dikonsumsi, etanol bertambah, pH turun.
+5. Jika jam ≥ `BUSUK_SETELAH_JAM` → `BUSUK`.
+6. Jika glukosa habis → `MATANG`.
+7. Selain itu → `FERMENTASI`.
+
+Dengan config saat ini, glukosa habis di jam 110 dan tape menjadi busuk di jam 120, sehingga jendela `MATANG` hanya 10 jam.
+
+### Tempe (kedelai)
+
+Setiap jam, aturan dicek berurutan:
+
+1. Jika **kedap udara** → `BUSUK` seketika.
+2. Jika suhu **di atas `SUHU_MAKS`** → `BUSUK` seketika.
+3. Jika suhu **di bawah `SUHU_MIN`** → tidak ada reaksi, status tidak berubah.
+4. pH naik.
+5. Jika jam ≥ `BUSUK_SETELAH_JAM` → `BUSUK`.
+6. Jika jam ≥ `MATANG_JAM` → `MATANG`.
+7. Selain itu → `FERMENTASI`.
+
+Ringkasan urutan pada kondisi normal:
+
+| | Singkong (tape) | Kedelai (tempe) |
+|---|---|---|
+| Kondisi benar | Kedap udara | Tidak kedap udara |
+| Jam 0 | MENTAH | MENTAH |
+| Fermentasi | jam 1–109 | jam 1–31 |
+| Matang | jam 110–119 | jam 32–99 |
+| Busuk | jam 120 ke atas | jam 100 ke atas |
+
+Waktu matang dan busuk tidak bergantung pada berat bahan, karena konstanta dihitung per kg.
+
+---
+
+## Desain Class
+
+| Class | Peran | Method penting |
+|---|---|---|
+| `BahanOrganik` *(abstract)* | Induk semua bahan, menyimpan berat, jam, status, dan pH | `tambah_jam_simulasi()`, `reaksi_biologis()` *(abstract)*, `get_ph()`, `status` |
+| `Singkong` | Fermentasi tape | `reaksi_biologis()`, `get_kadar_etanol()` |
+| `Kedelai` | Fermentasi tempe | `reaksi_biologis()` |
+| `MesinInkubator` | Menjalankan simulasi dan menyimpan log serta riwayat | `jalankan_simulasi()`, `cetak_laporan()`, `status_akhir()`, `log`, `riwayat` |
 
 Relasi:
 
 - `Singkong` dan `Kedelai` **mewarisi** `BahanOrganik`.
-- `MesinInkubator` **menampung** satu `BahanOrganik` (komposisi).
-- `BahanOrganik` dan turunannya **memakai konstanta** dari `Config`.
+- `MesinInkubator` **menampung** satu objek `BahanOrganik` (komposisi).
+- Konstanta diambil dari `config.py`, sehingga mengubah config langsung mengubah perilaku simulasi.
 
 ---
 
-## Alur Program
+## Validasi Input
 
-```
-main.py
- └─ MesinInkubator(suhu_lingkungan, kedap_udara, bahan)
-     └─ jalankan_simulasi(jam=48, interval_cetak=12)
-         └─ ulangi setiap jam:
-             ├─ bahan.tambah_jam_simulasi(suhu, kedap_udara)
-             │    ├─ waktu_jam += 1
-             │    └─ reaksi_biologis()   ← isi berbeda untuk Singkong / Kedelai
-             └─ jika waktu_jam % 12 == 0 → cetak_laporan()
-     └─ status_akhir()
-```
+| Input | Aturan | Sumber |
+|---|---|---|
+| `berat_awal` | Angka, lebih dari 0 | `BahanOrganik` |
+| `suhu_lingkungan` | Angka, 0–100 °C | `MesinInkubator` |
+| `kedap_udara` | `True` atau `False` | `MesinInkubator` |
+| `jam`, `interval_cetak` | Bilangan bulat, lebih dari 0 | `validasi.py` |
 
-### Perubahan status
+Input yang tidak valid memunculkan `InputTidakValidError`, yang juga merupakan turunan `ValueError`.
 
-```
-MENTAH ──► FERMENTASI ──► MATANG
-   │            │            │
-   └────────────┴────────────┴──► BUSUK  (reaksi berhenti)
-```
+---
 
-| Aturan                   | Singkong (tape)                                  | Kedelai (tempe)                     |
-| ------------------------ | ------------------------------------------------ | ----------------------------------- |
-| Kondisi udara yang benar | Kedap udara (`True`)                             | Tidak kedap (`False`)               |
-| Setiap jam               | Glukosa −0.5 → etanol +0.5, pH −0.05, tekstur −1 | Miselium +0.5, pH +0.05, tekstur −1 |
-| Syarat MATANG            | Glukosa habis (glukosa awal = berat × 5)         | Miselium ≥ berat × 20               |
-| Syarat BUSUK             | Udara salah, atau pH < 3.5                       | Udara salah                         |
+## Ekspor Hasil
+
+`exporter.py` menyimpan riwayat simulasi ke tiga format sekaligus:
+
+- `.csv` untuk dibuka di spreadsheet
+- `.json` untuk diolah program lain
+- `.txt` untuk dibaca manusia
+
+Jika salah satu format gagal disimpan, program melempar `EksporGagalError` yang menyertakan daftar file yang sudah berhasil tersimpan.
 
 ---
 
 ## Konsep OOP yang Diterapkan
 
-| Konsep           | Penerapan                                                                             |
-| ---------------- | ------------------------------------------------------------------------------------- |
-| **Abstraksi**    | `BahanOrganik` adalah class abstract dengan method abstract `reaksi_biologis()`       |
-| **Pewarisan**    | `Singkong` dan `Kedelai` mewarisi `BahanOrganik`                                      |
-| **Polimorfisme** | Mesin memanggil `tambah_jam_simulasi()` yang sama; reaksinya berbeda per bahan        |
-| **Enkapsulasi**  | Atribut private (`__glukosa`, `__kadar_etanol`, `__bahan`, dll.) diakses lewat getter |
-| **Komposisi**    | `MesinInkubator` menyimpan objek `BahanOrganik`                                       |
+| Konsep | Penerapan |
+|---|---|
+| **Abstraksi** | `BahanOrganik` memiliki method abstract `reaksi_biologis()` |
+| **Pewarisan** | `Singkong` dan `Kedelai` mewarisi `BahanOrganik` |
+| **Polimorfisme** | `MesinInkubator` memanggil `tambah_jam_simulasi()` yang sama untuk semua bahan, tetapi reaksinya berbeda |
+| **Enkapsulasi** | Atribut privat (`__bahan`, `__log`, `__riwayat`) dan property yang mengembalikan salinan |
+| **Komposisi** | `MesinInkubator` menyimpan objek `BahanOrganik` |
 
 ---
 
-## Skenario Demonstrasi
-
-Ubah parameter di `main.py` untuk menunjukkan perilaku yang berbeda.
-
-### 1. Kondisi normal (default)
-
-Jalankan `python main.py` → tape dan tempe sama-sama **MATANG**.
-
-### 2. Kondisi udara salah → BUSUK
+## Contoh Penggunaan
 
 ```python
-inkubator_tape = MesinInkubator(suhu_lingkungan=31.0, kedap_udara=False, bahan=tape)
-inkubator_tempe = MesinInkubator(suhu_lingkungan=30.0, kedap_udara=True, bahan=tempe)
-```
+from models.mesin_inkubator import MesinInkubator
+from models.singkong import Singkong
 
-Hasil: keduanya langsung **BUSUK** sejak jam pertama.
-
-### 3. Fermentasi terlalu lama → tape BUSUK
-
-```python
-inkubator_tape.jalankan_simulasi(jam=72, interval_cetak=12)
-```
-
-Hasil: tape **MATANG** di jam 25–70, lalu **BUSUK** di jam 71 karena pH < 3.5.
-
-### 4. Waktu terlalu singkat → belum matang
-
-```python
-inkubator_tempe.jalankan_simulasi(jam=24, interval_cetak=6)
-```
-
-Hasil: tempe masih **FERMENTASI** (baru matang di jam ke-40 untuk berat 1 kg).
-
-### 5. Berat bahan memengaruhi lama fermentasi
-
-```python
-tape = Singkong(berat_awal=5.0)   # glukosa 25 → matang di jam ke-50
-tempe = Kedelai(berat_awal=2.0)   # target miselium 40 → matang di jam ke-80
+mesin = MesinInkubator(suhu_lingkungan=31.0, kedap_udara=True, bahan=Singkong(berat_awal=1.0))
+mesin.jalankan_simulasi(jam=115, interval_cetak=12)
+print(mesin.status_akhir())  # MATANG
 ```
 
 ---
 
-## Konfigurasi
+## Catatan Pengujian
 
-Nilai di `config.py` dapat diubah untuk eksperimen:
+Test yang ada saat ini memeriksa:
 
-| Konstanta          | Nilai | Fungsi                                     |
-| ------------------ | ----- | ------------------------------------------ |
-| `LAJU_GLUKOSA`     | 0.5   | Glukosa terpakai / miselium tumbuh per jam |
-| `LAJU_PH`          | 0.05  | Perubahan pH per jam                       |
-| `PH_MINIMUM_AMAN`  | 3.5   | Di bawah nilai ini, tape menjadi BUSUK     |
-| `TEKSTUR_MINIMUM`  | 10.0  | Batas bawah tekstur                        |
-| `TEKSTUR_MAKSIMUM` | 100.0 | Tekstur awal bahan                         |
+- Inisialisasi dan validasi input pada `BahanOrganik`
+- Status awal `MENTAH`
+- Tape tanpa kedap udara menjadi `BUSUK`
+- Tempe tanpa kedap udara tetap `FERMENTASI`
+
+Test untuk status `MATANG` pada tape dan tempe belum ada. Test tape memakai jam 115 agar berada di antara jam glukosa habis (110) dan jam busuk (120). Jika config diubah, sesuaikan jam tersebut.
